@@ -89,13 +89,13 @@ index ce958162a..db6c394c5 100644
    } else EIGEN_IF_CONSTEXPR (mr == 1 * Traits::LhsProgress) {
      // Every row comes here, blocked like the wider panels above: rows inside columns keep the rhs panel in cache
 diff --git a/Eigen/src/Core/products/GeneralMatrixVector.h b/Eigen/src/Core/products/GeneralMatrixVector.h
-index 44e720fff..9493e1a94 100644
+index e78541b7c..66590519d 100644
 --- a/Eigen/src/Core/products/GeneralMatrixVector.h
 +++ b/Eigen/src/Core/products/GeneralMatrixVector.h
-@@ -403,7 +403,21 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
-   for (Index j2 = 0; j2 < cols; j2 += block_cols) {
-     Index jend = numext::mini(j2 + block_cols, cols);
-     Index i = 0;
+@@ -423,7 +423,21 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
+                          static_cast<std::size_t>(l2) / 4))
+         for (; i < n16; i += ResPacketSize * 16) process_rows<16>(i, j2, jend, lhs, rhs, res, palpha, pcj);
+     }
 -    for (; i < n8; i += ResPacketSize * 8) process_rows<8>(i, j2, jend, lhs, rhs, res, palpha, pcj);
 +    for (; i < n8; i += ResPacketSize * 8)
 +      for (auto x = 0; x < 8; ++x) {
@@ -116,7 +116,7 @@ index 44e720fff..9493e1a94 100644
        process_segment_tail(bool_constant<UseSegment>(), Index(UnsignedIndex(rows - i) / ResPacketSize), i, j2, jend,
                             lhs, rhs, res, palpha, pcj, count);
 diff --git a/Eigen/src/SVD/BDCSVDImpl.h b/Eigen/src/SVD/BDCSVDImpl.h
-index 0b3ddc69d..f6cb26a89 100644
+index 1c2dac6ce..1eeefe2a5 100644
 --- a/Eigen/src/SVD/BDCSVDImpl.h
 +++ b/Eigen/src/SVD/BDCSVDImpl.h
 @@ -433,6 +433,14 @@ typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::secularE
