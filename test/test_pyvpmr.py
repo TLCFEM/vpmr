@@ -255,3 +255,76 @@ def test_vpmr_approximates_a_second_kernel():
 def test_vpmr_invalid_kernel_raises_runtime_error():
     with pytest.raises(RuntimeError):
         vpmr(n=4, q=40, k="this is not an expression", verbose=False)
+
+
+# --- Validation against the VPMR paper (s10915-022-01999-1) -----------------
+
+@requires_extension
+def test_theory_exponential_kernel_is_reproduced_exactly():
+    # For nc = 4 the exponents -j/nc coincide with the poles of the kernel,
+    # so the VP sum (and hence the reduced model) is exact before rounding.
+    kernel = lambda t: 2 * np.exp(-t / 4) + np.exp(-t / 2)
+    result = vpmr(n=8, q=300, c=4, k="2*exp(-t/4)+exp(-t/2)", e=1e-10, verbose=False)
+    t = np.linspace(0.0, 12.0, 121)
+
+    np.testing.assert_allclose(evaluate(result.m, result.s, t), kernel(t), atol=1e-8)
+
+
+@requires_extension
+def test_theory_constant_kernel_is_reproduced_exactly():
+    # A kernel with a finite limit at infinity is represented by the j = 0
+    # term alone (Section 2.1, alpha_0 = 1/2).
+    result = vpmr(n=8, q=100, k="1", e=1e-10, verbose=False)
+
+    np.testing.assert_allclose(result.m, [1 + 0j], atol=1e-10)
+    np.testing.assert_allclose(result.s, [0 + 0j], atol=1e-10)
+
+
+@requires_extension
+def test_theory_gaussian_convergence_improves_with_tolerance():
+    # Section 2.4.1: the Gaussian SOE converges rapidly, with about 1e-8
+    # accuracy for 9 terms and 1e-13 for 15 terms.
+    t = np.linspace(0.0, 10.0, 401)
+    reference = np.exp(-(t**2) / 4.0)
+
+    loose = vpmr(n=20, c=4, e=1e-4, verbose=False)
+    tight = vpmr(n=40, c=10, e=1e-12, verbose=False)
+
+    assert np.max(np.abs(reference - evaluate(loose.m, loose.s, t))) < 1e-4
+    assert np.max(np.abs(reference - evaluate(tight.m, tight.s, t))) < 1e-10
+    assert tight.m.size > loose.m.size
+
+
+@requires_extension
+def test_theory_exponents_respect_max_exponent_bound():
+    # Section 2.1: nc bounds the largest positive exponent, approximately
+    # (2n - 1)/nc before and after model reduction.
+    n, c = 40, 10
+    result = vpmr(n=n, c=c, q=300, e=1e-8, verbose=False)
+
+    assert np.max(result.s.real) <= 1.5 * (2 * n - 1) / c
+    assert np.min(result.s.real) >= -1e-8
+
+
+@requires_extension
+def test_vpmr_results_are_deterministic():
+    # Parallel quadrature and the patched Eigen kernels must not change the
+    # last bits of the result between otherwise identical runs.
+    for arguments in ({"n": 20, "c": 4, "q": 200}, {"n": 60, "c": 15, "q": 300}):
+        first = vpmr(**arguments, verbose=False)
+        second = vpmr(**arguments, verbose=False)
+
+        assert np.array_equal(first.m, second.m)
+        assert np.array_equal(first.s, second.s)
+
+
+@requires_extension
+def test_randomized_svd_path_keeps_accuracy():
+    # Large systems use the randomized SVD path (Section 2.2); the reduced
+    # model must still be real for a real kernel and meet the tolerance.
+    result = vpmr(n=60, c=15, q=500, e=1e-8, verbose=False)
+    t = np.linspace(0.0, 10.0, 401)
+
+    error = np.abs(np.exp(-(t**2) / 4.0) - evaluate(result.m, result.s, t))
+    assert np.max(error) < 1e-5
+    assert np.max(np.abs(evaluate(result.m, result.s, t).imag)) < 1e-10

@@ -88,6 +88,37 @@ index ce958162a..db6c394c5 100644
      }
    } else EIGEN_IF_CONSTEXPR (mr == 1 * Traits::LhsProgress) {
      // Every row comes here, blocked like the wider panels above: rows inside columns keep the rhs panel in cache
+diff --git a/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h b/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
+index 7e46463a6..9ab23f2b3 100644
+--- a/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
++++ b/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
+@@ -169,11 +169,13 @@ struct tribb_kernel {
+         (EIGEN_STACK_ALLOCATION_LIMIT == 0 || BlockSize * BlockSize * sizeof(ResScalar) <= EIGEN_STACK_ALLOCATION_LIMIT)
+             ? int(BlockSize)
+             : Dynamic;
+-    Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer(BlockSize, BlockSize);
+ 
+-    // let's process the block per panel of actual_mc x BlockSize,
+-    // again, each is split into three parts, etc.
+-    for (Index j = 0; j < size; j += BlockSize) {
++    // Each block j only touches columns [j, j+BlockSize) of the result, so the
++    // blocks are independent and can be evaluated by TBB workers concurrently.
++    // The temporary buffer is per task to avoid sharing it between workers.
++    tbb::parallel_for(Index(0), (size + BlockSize - 1) / BlockSize, [&](Index blockIndex) {
++      const Index j = blockIndex * BlockSize;
++      Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer(BlockSize, BlockSize);
+       Index actualBlockSize = std::min<Index>(BlockSize, size - j);
+       const RhsScalar* actual_b = blockB + j * depth;
+ 
+@@ -202,7 +204,7 @@ struct tribb_kernel {
+         gebp_kernel1(res.getSubMapper(i, j), blockA + depth * i, actual_b, size - i, depth, actualBlockSize, alpha, -1,
+                      -1, 0, 0);
+       }
+-    }
++    });
+   }
+ };
+ 
 diff --git a/Eigen/src/Core/products/GeneralMatrixVector.h b/Eigen/src/Core/products/GeneralMatrixVector.h
 index e78541b7c..66590519d 100644
 --- a/Eigen/src/Core/products/GeneralMatrixVector.h

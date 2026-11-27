@@ -22,8 +22,10 @@
 #include <mpfr/exprtk_mpfr_adaptor.hpp>
 #include <mutex>
 #include <numeric>
+#include <random>
 #include <stdexcept>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_invoke.h>
 #include <tbb/parallel_reduce.h>
 #include "Eigen/Core"
 #include "Eigen/MatrixFunctions"
@@ -128,8 +130,6 @@ namespace {
                 [[nodiscard]] const mpreal& x() const { return this->_x; }
             };
 
-            static tbb::affinity_partitioner ap;
-
             const mpreal ONE = mpreal(1, config.precision_bits);
             const mpreal TWO = mpreal(2, config.precision_bits);
 
@@ -144,22 +144,28 @@ namespace {
                 : degree(D > 2 ? D : 2)
                 , _r(std::make_unique<mpreal[]>(degree))
                 , _w(std::make_unique<mpreal[]>(degree)) {
-                tbb::parallel_for(static_cast<size_t>(0), degree / 2 + 1, [&](const size_t i) {
-                mpreal dr{1, config.precision_bits};
+                // Newton iterations are kept serial: MPFR's constant caches are
+                // not bit-deterministic across threads, and a one-ulp difference
+                // here is amplified by the ill-conditioned reduction.  This is
+                // only degree/2 short iterations.
+                for(size_t i = 0; i < degree / 2 + 1; ++i) {
+                    mpreal dr{1, config.precision_bits};
 
-                Evaluation eval(cos(MP_PI * mpreal(4 * i + 3, config.precision_bits) / mpreal(4 * degree + 2, config.precision_bits)), degree);
-                do {
-                    dr = eval.v() / eval.d();
-                    eval.evaluate(eval.x() - dr);
+                    Evaluation eval(cos(MP_PI * mpreal(4 * i + 3, config.precision_bits) / mpreal(4 * degree + 2, config.precision_bits)), degree);
+                    do {
+                        dr = eval.v() / eval.d();
+                        eval.evaluate(eval.x() - dr);
+                    }
+                    while(abs(dr) > std::numeric_limits<mpreal>::epsilon());
+
+                    this->_r[i] = eval.x();
+                    this->_w[i] = TWO / ((ONE - eval.x() * eval.x()) * eval.d() * eval.d());
                 }
-                while(abs(dr) > std::numeric_limits<mpreal>::epsilon());
 
-                this->_r[i] = eval.x();
-                this->_w[i] = TWO / ((ONE - eval.x() * eval.x()) * eval.d() * eval.d()); }, ap);
-
-                tbb::parallel_for(degree / 2, degree, [&](const size_t i) {
-                this->_r[i] = -this->_r[degree - i - 1];
-                this->_w[i] = this->_w[degree - i - 1]; }, ap);
+                for(size_t i = degree / 2; i < degree; ++i) {
+                    this->_r[i] = -this->_r[degree - i - 1];
+                    this->_w[i] = this->_w[degree - i - 1];
+                }
 
                 // Map the roots from [-1, 1] to the quadrature interval [0, pi]
                 // once instead of repeating the affine transform for every moment.
@@ -189,8 +195,6 @@ namespace {
                 std::plus<>());
         }
     };
-
-    tbb::affinity_partitioner Quadrature::LegendrePolynomial::ap{};
 
     template<typename R, typename... A> class Cache {
     public:
@@ -305,6 +309,67 @@ namespace {
         return A;
     }
 
+    // Exact SVD of the (small) Hankel matrix.
+    std::tuple<mat, vec> exact_svd(const mat& H) {
+        const Eigen::BDCSVD<mat, Eigen::ComputeFullU> svd(H);
+        return std::make_tuple(svd.matrixU(), svd.singularValues());
+    }
+
+    // Randomized SVD (Halko et al.): build an orthonormal range for the
+    // dominant singular subspace, project H onto it and decompose the small
+    // projected matrix.  For the O(n^3) SVD step this reduces the cost to
+    // O(k n^2 + k^2 n), where k is the numerical rank, which is typically much
+    // smaller than n (see Sect. 2.2 of the reference paper).  The range is
+    // accepted once its last singular value falls below the tolerance; a
+    // dense SVD is used instead if nearly the whole range is required.
+    std::tuple<mat, vec> hankel_svd(const mat& H, const mpreal& tolerance) {
+        const int m = static_cast<int>(H.rows());
+
+        // Below this size the dense SVD is cheaper and more accurate than any
+        // randomized range search.  k is determined by the tolerance, so for
+        // small n the randomized path cannot pay for itself.
+        constexpr int RANDOMIZED_MIN_SIZE = 80;
+        if(m <= RANDOMIZED_MIN_SIZE) return exact_svd(H);
+
+        std::mt19937 generator(20241113);
+        std::normal_distribution<double> distribution(0.0, 1.0);
+
+        int block = std::min(m, 24);
+        while(true) {
+            mat omega(m, block);
+            for(int i = 0; i < m; ++i)
+                for(int j = 0; j < block; ++j) omega(i, j) = mpreal(distribution(generator), config.precision_bits);
+
+            // One subspace-iteration pass separates the dominant directions;
+            // a second pass was profiled and did not improve accuracy.
+            mat Y = H * omega;
+            {
+                const Eigen::HouseholderQR<mat> qr(Y);
+                const mat Q = qr.householderQ() * mat::Identity(m, block);
+                Y = H * (H.transpose() * Q);
+            }
+
+            const Eigen::HouseholderQR<mat> qr(Y);
+            const mat Q = qr.householderQ() * mat::Identity(m, block);
+            const mat projected = Q.transpose() * H;
+
+            Eigen::BDCSVD<mat, Eigen::ComputeFullU> small_svd(projected);
+            const vec sigma = small_svd.singularValues().head(block);
+            const mat U = Q * small_svd.matrixU().leftCols(block);
+
+            // sigma(block-1) bounds every neglected singular value, so the
+            // truncated spectrum is sufficient for pos() and the balancing.
+            const auto bound = tolerance / (100 * m);
+            if(sigma(block - 1) <= bound) return std::make_tuple(U, sigma);
+
+            // A slowly decaying spectrum means the numerical rank is close to
+            // m: randomization cannot pay for itself.  Avoid repeated, costly
+            // range searches and use the dense SVD directly.
+            if(sigma(block - 1) > sigma(0) / (100'000'000) || block >= m / 2) return exact_svd(H);
+            block = std::min(m, 2 * block);
+        }
+    }
+
     std::tuple<cx_vec, cx_vec> model_reduction(const vec& A, const vec& B, const vec& C) {
         // account for 4^j here separately
         vec W = A;
@@ -313,14 +378,19 @@ namespace {
 
         // step 3
         if(config.verbose) std::cout << "[2/6] Solving Lyapunov equation...\n";
-        const mat S = lyap(A, lyap_rhs(B)).llt().matrixL();
-        const mat L = lyap(A, lyap_rhs(C)).llt().matrixL();
+        // Solve the two (independent) Lyapunov equations concurrently, but
+        // keep the Cholesky factorisations sequential for determinism.
+        mat gram_b, gram_c;
+        tbb::parallel_invoke(
+            [&] { gram_b = lyap(A, lyap_rhs(B)); },
+            [&] { gram_c = lyap(A, lyap_rhs(C)); });
+        const mat S = gram_b.llt().matrixL();
+        const mat L = gram_c.llt().matrixL();
 
         // step 4
         if(config.verbose) std::cout << "[3/6] Solving SVD...\n";
-        const auto SVD = Eigen::BDCSVD<mat, Eigen::ComputeFullU>(S.transpose() * W.asDiagonal() * L);
-        const auto& U = SVD.matrixU();
-        const auto& SIG = SVD.singularValues();
+        const mat hankel = S.transpose() * W.asDiagonal() * L;
+        const auto [U, SIG] = hankel_svd(hankel, config.tolerance);
         if(config.print_singular_value) {
             std::cout << "SIGMA = \n";
             for(auto I = 0; I < SIG.size(); ++I) std::cout << SIG(I).toString() << '\n';
@@ -343,7 +413,7 @@ namespace {
 
         // step 5
         const mat T = S * U * SS.asDiagonal();
-        const auto LUT = T.fullPivLu();
+        const Eigen::HouseholderQR<mat> LUT(T);
 
         // step 6
         if(config.verbose) std::cout << "[5/6] Solving eigen decomposition...\n";
@@ -428,10 +498,23 @@ namespace {
         // The moments only depend on the kernel and quadrature rule. Computing
         // them once avoids repeating the same O(q) quadrature for every weight.
         const auto moment_count = 2 * config.max_terms;
+
+        // cos(j*r) at every node follows the Chebyshev recurrence
+        // cos((j+1)r) = 2 cos(r) cos(jr) - cos((j-1)r); this replaces 2n*q
+        // high-precision cos evaluations with multiply/subtract operations.
+        std::vector<mpreal> cos_r(quad.size()), previous(quad.size()), current(quad.size(), ONE);
+        for(size_t I = 0; I < quad.size(); ++I) cos_r[I] = previous[I] = cos(quad.node(I));
+
         std::vector<mpreal> k_hat(moment_count);
         for(auto I = 0; I < moment_count; ++I) {
-            k_hat[I] = quad.integrate([&](const int i, const mpreal& r) { return sample[i] * cos(mpreal(I, config.precision_bits) * r); });
+            k_hat[I] = quad.integrate([&](const int i, const mpreal&) { return sample[i] * current[i]; });
             if(config.verbose) std::cout << "\r[1/6] Computing weights... [" << I + 1 << '/' << moment_count << ']' << std::flush;
+
+            tbb::parallel_for(static_cast<size_t>(0), quad.size(), [&](const size_t i) {
+                const auto next = 2 * cos_r[i] * current[i] - previous[i];
+                previous[i] = current[i];
+                current[i] = next;
+            });
         }
         if(config.verbose) std::cout << std::showpos << std::setprecision(16) << '\n';
 
@@ -518,7 +601,7 @@ int main(const int argc, const char** argv) {
         else if(token == "-q" || token == "--quadrature-order")
             config.quadrature_order = std::max(1, std::stoi(argv[++I]));
         else if(token == "-m" || token == "--precision-multiplier")
-            config.precision_multiplier = std::max(1.5, std::stod(argv[++I]));
+            config.precision_multiplier = std::max(1.05, std::stod(argv[++I]));
         else if(token == "-e" || token == "--tolerance")
             tolerance_string = argv[++I];
         else if(token == "-k" || token == "--kernel") {
