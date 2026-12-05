@@ -27,6 +27,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_invoke.h>
 #include <tbb/parallel_reduce.h>
+#include <tbb/task_scheduler_observer.h>
 #include "Eigen/Core"
 #include "Eigen/MatrixFunctions"
 #ifdef HAVE_WINDOWS_H
@@ -69,6 +70,23 @@ namespace {
 
     mpreal MP_PI = const_pi();
     mpreal MP_PI_HALF{MP_PI / 2};
+
+    // MPFR stores the default precision and rounding mode in thread-local
+    // storage, so TBB workers always start with MPFR's 53-bit default no matter
+    // what has been configured on the main thread.  Any mpreal temporary that is
+    // constructed without an explicit precision, and every call to
+    // std::numeric_limits<mpreal>::epsilon(), would then silently fall back to
+    // double precision.  Observing the scheduler keeps all workers at the
+    // configured precision and makes the parallel regions deterministic.
+    class PrecisionObserver final : public tbb::task_scheduler_observer {
+        const mpfr_prec_t precision;
+
+    public:
+        explicit PrecisionObserver(const mpfr_prec_t P)
+            : precision(P) {}
+
+        void on_scheduler_entry(bool) override { mpfr::mpreal::set_default_prec(precision); }
+    };
 
     class Quadrature {
         class LegendrePolynomial {
@@ -144,11 +162,11 @@ namespace {
                 : degree(D > 2 ? D : 2)
                 , _r(std::make_unique<mpreal[]>(degree))
                 , _w(std::make_unique<mpreal[]>(degree)) {
-                // Newton iterations are kept serial: MPFR's constant caches are
-                // not bit-deterministic across threads, and a one-ulp difference
-                // here is amplified by the ill-conditioned reduction.  This is
-                // only degree/2 short iterations.
-                for(size_t i = 0; i < degree / 2 + 1; ++i) {
+                // The roots are independent, so their Newton iterations can run
+                // concurrently.  PrecisionObserver guarantees that every worker
+                // uses the configured precision for the epsilon test and for any
+                // temporary created implicitly.
+                tbb::parallel_for(static_cast<size_t>(0), degree / 2 + 1, [&](const size_t i) {
                     mpreal dr{1, config.precision_bits};
 
                     Evaluation eval(cos(MP_PI * mpreal(4 * i + 3, config.precision_bits) / mpreal(4 * degree + 2, config.precision_bits)), degree);
@@ -160,7 +178,7 @@ namespace {
 
                     this->_r[i] = eval.x();
                     this->_w[i] = TWO / ((ONE - eval.x() * eval.x()) * eval.d() * eval.d());
-                }
+                });
 
                 for(size_t i = degree / 2; i < degree; ++i) {
                     this->_r[i] = -this->_r[degree - i - 1];
@@ -487,6 +505,11 @@ namespace {
     }
 
     std::tuple<cx_vec, cx_vec> vpmr() {
+        // Activate before the first parallel region (the quadrature
+        // constructor) so no worker runs with MPFR's 53-bit default.
+        PrecisionObserver precision_observer(config.precision_bits);
+        precision_observer.observe(true);
+
         const auto quad = Quadrature(config.quadrature_order);
 
         // The kernel only depends on the quadrature node, so sample it once
