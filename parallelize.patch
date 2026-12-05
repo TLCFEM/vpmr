@@ -1,8 +1,8 @@
 diff --git a/Eigen/src/Core/products/GeneralBlockPanelKernel.h b/Eigen/src/Core/products/GeneralBlockPanelKernel.h
-index ce958162a..db6c394c5 100644
+index 065c2c6d4..739110633 100644
 --- a/Eigen/src/Core/products/GeneralBlockPanelKernel.h
 +++ b/Eigen/src/Core/products/GeneralBlockPanelKernel.h
-@@ -1782,22 +1782,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
+@@ -1795,22 +1795,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
      for (Index i1 = 0; i1 < peeled_mc3; i1 += actual_panel_rows) {
        const Index actual_panel_end = (std::min)(i1 + actual_panel_rows, peeled_mc3);
        EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -33,7 +33,7 @@ index ce958162a..db6c394c5 100644
      }
    }
  
-@@ -1813,22 +1815,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
+@@ -1826,22 +1828,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
      for (Index i1 = peeled_mc3; i1 < peeled_mc2; i1 += actual_panel_rows) {
        Index actual_panel_end = (std::min)(i1 + actual_panel_rows, peeled_mc2);
        EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -64,7 +64,7 @@ index ce958162a..db6c394c5 100644
      }
    }
  
-@@ -1837,16 +1841,16 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
+@@ -1850,16 +1854,16 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
    EIGEN_IF_CONSTEXPR (mr > 1 * Traits::LhsProgress) {
      for (Index i = peeled_mc2; i < peeled_mc1; i += LhsProgress) {
        EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -89,10 +89,10 @@ index ce958162a..db6c394c5 100644
    } else EIGEN_IF_CONSTEXPR (mr == 1 * Traits::LhsProgress) {
      // Every row comes here, blocked like the wider panels above: rows inside columns keep the rhs panel in cache
 diff --git a/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h b/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
-index 7e46463a6..9ab23f2b3 100644
+index 3ab07161f..1adc26e53 100644
 --- a/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
 +++ b/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
-@@ -169,11 +169,13 @@ struct tribb_kernel {
+@@ -170,11 +170,13 @@ struct tribb_kernel {
          (EIGEN_STACK_ALLOCATION_LIMIT == 0 || BlockSize * BlockSize * sizeof(ResScalar) <= EIGEN_STACK_ALLOCATION_LIMIT)
              ? int(BlockSize)
              : Dynamic;
@@ -110,7 +110,7 @@ index 7e46463a6..9ab23f2b3 100644
        Index actualBlockSize = std::min<Index>(BlockSize, size - j);
        const RhsScalar* actual_b = blockB + j * depth;
  
-@@ -202,7 +204,7 @@ struct tribb_kernel {
+@@ -203,7 +205,7 @@ struct tribb_kernel {
          gebp_kernel1(res.getSubMapper(i, j), blockA + depth * i, actual_b, size - i, depth, actualBlockSize, alpha, -1,
                       -1, 0, 0);
        }
@@ -119,92 +119,32 @@ index 7e46463a6..9ab23f2b3 100644
    }
  };
  
-diff --git a/Eigen/src/Core/products/GeneralMatrixVector.h b/Eigen/src/Core/products/GeneralMatrixVector.h
-index e78541b7c..66590519d 100644
---- a/Eigen/src/Core/products/GeneralMatrixVector.h
-+++ b/Eigen/src/Core/products/GeneralMatrixVector.h
-@@ -423,7 +423,21 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
-                          static_cast<std::size_t>(l2) / 4))
-         for (; i < n16; i += ResPacketSize * 16) process_rows<16>(i, j2, jend, lhs, rhs, res, palpha, pcj);
-     }
--    for (; i < n8; i += ResPacketSize * 8) process_rows<8>(i, j2, jend, lhs, rhs, res, palpha, pcj);
-+    for (; i < n8; i += ResPacketSize * 8)
-+      for (auto x = 0; x < 8; ++x) {
-+        const auto offset = i + ResPacketSize * x;
-+        pstoreu(res + offset, pmadd(tbb::parallel_deterministic_reduce(
-+                                        tbb::blocked_range<Index>(j2, jend), pzero(ResPacket{}),
-+                                        [&](const tbb::blocked_range<Index>& r, ResPacket running_total) {
-+                                          for (auto j = r.begin(); j < r.end(); ++j)
-+                                            running_total += pcj.pmul(
-+                                                lhs.template load<LhsPacket, LhsAlignment>(i + LhsPacketSize * x, j),
-+                                                pset1<RhsPacket>(rhs(j, 0)));
-+                                          return running_total;
-+                                        },
-+                                        std::plus<>()),
-+                                    palpha, ploadu<ResPacket>(res + offset)));
-+      }
-     if (count > 0) {
-       process_segment_tail(bool_constant<UseSegment>(), Index(UnsignedIndex(rows - i) / ResPacketSize), i, j2, jend,
-                            lhs, rhs, res, palpha, pcj, count);
 diff --git a/Eigen/src/SVD/BDCSVDImpl.h b/Eigen/src/SVD/BDCSVDImpl.h
-index 1c2dac6ce..1eeefe2a5 100644
+index 49608a937..720f58a5d 100644
 --- a/Eigen/src/SVD/BDCSVDImpl.h
 +++ b/Eigen/src/SVD/BDCSVDImpl.h
-@@ -433,6 +433,14 @@ typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::secularE
+@@ -443,10 +443,21 @@ typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::secularE
                                                                                    const ConstArrayRef& diag,
                                                                                    const ConstArrayRef& diagShifted,
                                                                                    RealScalar shift) {
-+  return tbb::parallel_deterministic_reduce(
-+      tbb::blocked_range<Index>(Index(0), col0.size()), RealScalar(1),
-+      [&](const tbb::blocked_range<Index>& r, RealScalar running_total) {
-+        for (auto i = r.begin(); i < r.end(); ++i)
-+          running_total += productOfQuotients(col0(i), diagShifted(i) - mu, col0(i), diag(i) + shift + mu);
-+        return running_total;
-+      },
-+      std::plus<>());
++  // The summands only read shared inputs, so they can be evaluated in
++  // parallel.  The running sum is then accumulated in the original index
++  // order: keeping that order makes the result bitwise identical to the
++  // sequential implementation instead of merely deterministic.
++  const Index n = col0.size();
++  thread_local VectorType terms;
++  if (terms.size() < n) terms.resize(n);
++  // Capture the buffer pointer explicitly: a thread_local name used inside the
++  // lambda would resolve to each worker's own (uninitialised) instance.
++  RealScalar* const termBuffer = terms.data();
++  tbb::parallel_for(Index(0), n, [&, termBuffer](const Index i) {
++    termBuffer[i] = productOfQuotients(col0(i), diagShifted(i) - mu, col0(i), diag(i) + shift + mu);
++  });
    RealScalar res = Literal(1);
-   for (Index i = 0; i < col0.size(); ++i) {
-     res += productOfQuotients(col0(i), diagShifted(i) - mu, col0(i), diag(i) + shift + mu);
-@@ -695,6 +703,8 @@ template <typename RealScalar_>
- void bdcsvd_impl<RealScalar_>::computeSingVecs(const ArrayRef& zhat, const ArrayRef& diag, const IndicesRef& perm,
-                                                const VectorType& singVals, const ArrayRef& shifts, const ArrayRef& mus,
-                                                MatrixXr& U, MatrixXr& V) {
-+  static tbb::affinity_partitioner ap;
-+
-   Index n = zhat.size();
-   Index m = perm.size();
+-  for (Index i = 0; i < col0.size(); ++i) {
+-    res += productOfQuotients(col0(i), diagShifted(i) - mu, col0(i), diag(i) + shift + mu);
+-  }
++  for (Index i = 0; i < n; ++i) res += terms[i];
+   return res;
+ }
  
-@@ -708,18 +718,21 @@ void bdcsvd_impl<RealScalar_>::computeSingVecs(const ArrayRef& zhat, const Array
-       const RealScalar shift = shifts(k);
-       const RealScalar mu = mus(k);
-       const RealScalar singularValue = singVals(k);
--      for (Index l = 0; l < m; ++l) {
--        Index i = perm(l);
--        const RealScalar diagonal = diag(i);
--        const RealScalar z = zhat(i);
--        RealScalar diff = diagonal - shift;
--        pbarrier(diff);
--        diff -= mu;
--        pbarrier(diff);
--        const RealScalar sum = diagonal + singularValue;
--        U(i, k) = sequentialQuotient(z, diff, sum);
--        if (m_compV && l > 0) V(i, k) = sequentialQuotient(diagonal * z, diff, sum);
--      }
-+      tbb::parallel_for(
-+          Index(0), m,
-+          [&](const Index l) {
-+            Index i = perm(l);
-+            const RealScalar diagonal = diag(i);
-+            const RealScalar z = zhat(i);
-+            RealScalar diff = diagonal - shift;
-+            pbarrier(diff);
-+            diff -= mu;
-+            pbarrier(diff);
-+            const RealScalar sum = diagonal + singularValue;
-+            U(i, k) = sequentialQuotient(z, diff, sum);
-+            if (m_compV && l > 0) V(i, k) = sequentialQuotient(diagonal * z, diff, sum);
-+          },
-+          ap);
-       U(n, k) = Literal(0);
-       // LAPACK's xLASD3 normalizes these vectors with xNRM2. Use the scaled
-       // normalization unconditionally: under -ffast-math, compilers may
