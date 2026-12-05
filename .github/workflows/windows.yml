@@ -14,9 +14,17 @@ jobs:
       - name: MSYS
         uses: msys2/setup-msys2@v2
         with:
-          msystem: mingw64
+          msystem: UCRT64
           update: true
-          install: git mingw-w64-x86_64-cmake mingw-w64-x86_64-tbb mingw-w64-x86_64-gcc mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-7zip
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-tbb
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gmp
+            mingw-w64-ucrt-x86_64-mpfr
+            mingw-w64-ucrt-x86_64-7zip
       - name: Clone
         uses: actions/checkout@v7
         with:
@@ -38,10 +46,10 @@ jobs:
           cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUSE_PYTHON3=OFF ..
           cmake --build .
           cp vpmr.exe release/vpmr-dbg.exe
-          cp /mingw64/bin/libgcc_s_seh-1.dll release
-          cp /mingw64/bin/libstdc++-6.dll release
-          cp /mingw64/bin/libwinpthread-1.dll release
-          cp /mingw64/bin/libtbb12.dll release
+          cp /ucrt64/bin/libgcc_s_seh-1.dll release
+          cp /ucrt64/bin/libstdc++-6.dll release
+          cp /ucrt64/bin/libwinpthread-1.dll release
+          cp /ucrt64/bin/libtbb12.dll release
           cd release
           7z a ../../vpmr-${{ env.VPMR_VERSION }}-win.7z *
       - name: Release
