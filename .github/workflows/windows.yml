@@ -1,69 +1,81 @@
-name: Windows
-on:
-  push:
-    branches: [ master ]
-  pull_request:
-    branches: [ master ]
-env:
-  VPMR_VERSION: ""
+concurrency:
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
 jobs:
   windows:
+    name: Windows package
     runs-on: windows-2022
-    timeout-minutes: 120
     steps:
-      - name: MSYS
+      - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: mingw64
+          install: git mingw-w64-ucrt-x86_64-7zip mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-tbb mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-mpfr
+          msystem: ucrt64
           update: true
-          install: git mingw-w64-x86_64-cmake mingw-w64-x86_64-tbb mingw-w64-x86_64-gcc mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-7zip
-      - name: Clone
+      - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: true
-      - name: Version
-        run: |
-          echo ("VPMR_VERSION="+(get-date -format "yyMMdd")) >> $env:GITHUB_ENV
-      - name: Compile
-        shell: msys2 {0}
+      - name: Set version
+        run: echo ("VPMR_VERSION="+(get-date -format "yyMMdd")) >> $env:GITHUB_ENV
+      - name: Build Windows binaries
         run: |
           cd eigen && git apply --ignore-space-change --ignore-whitespace ../parallelize.patch && cd ..
           mkdir build && cd build
-          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON3=OFF ..
-          cmake --build .
           mkdir release
+
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_PYTHON3=OFF -DBUILD_SHARED_LIBS=ON ..
+          cmake --build .
           ldd vpmr.exe
           cp vpmr.exe release
-          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUSE_PYTHON3=OFF ..
+
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUSE_PYTHON3=OFF -DBUILD_SHARED_LIBS=ON ..
           cmake --build .
           cp vpmr.exe release/vpmr-dbg.exe
-          cp /mingw64/bin/libgcc_s_seh-1.dll release
-          cp /mingw64/bin/libstdc++-6.dll release
-          cp /mingw64/bin/libwinpthread-1.dll release
-          cp /mingw64/bin/libtbb12.dll release
+
+          for exe in release/vpmr.exe release/vpmr-dbg.exe; do
+            ldd "$exe" |
+              awk '$2 == "=>" && $3 ~ /^\/ucrt64\/bin\// { print $3 }' |
+              sort -u |
+              while IFS= read -r dll; do cp "$dll" release/; done
+          done
+
           cd release
           7z a ../../vpmr-${{ env.VPMR_VERSION }}-win.7z *
-      - name: Release
-        id: release
+        shell: msys2 {0}
+      - id: release
         if: contains(github.event.head_commit.message, '[publish]')
+        name: Publish Windows release
         uses: svenstaro/upload-release-action@v2
         with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: vpmr-${{ env.VPMR_VERSION }}-win.7z
           asset_name: vpmr-${{ env.VPMR_VERSION }}-win.7z
-          tag: v${{ env.VPMR_VERSION }}
-          prerelease: false
+          file: vpmr-${{ env.VPMR_VERSION }}-win.7z
           overwrite: true
-      - name: VirusTotal
-        if: steps.release.outputs.release_id
+          prerelease: false
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          tag: v${{ env.VPMR_VERSION }}
+      - if: steps.release.outputs.release_id
+        name: Scan release with VirusTotal
         uses: cssnr/virustotal-action@v2
         with:
-          vt_api_key: ${{ secrets.VIRUSTOTAL_KEY }}
-          release_id: v${{ env.VPMR_VERSION }}
           release_heading: "### 🛡️ VirusTotal Results"
-      - name: Upload
+          release_id: v${{ env.VPMR_VERSION }}
+          vt_api_key: ${{ secrets.VIRUSTOTAL_KEY }}
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v7
         with:
           name: vpmr-${{ env.VPMR_VERSION }}-win.7z
           path: vpmr-${{ env.VPMR_VERSION }}-win.7z
+    timeout-minutes: 120
+name: Windows
+on:
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+permissions:
+  contents: write

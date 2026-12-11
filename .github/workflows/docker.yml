@@ -1,38 +1,37 @@
-name: Docker
-on:
-  push:
-    branches: [ master ]
+concurrency:
+  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
 jobs:
-  ubuntu-dev:
-    if: ${{!contains(github.event.head_commit.message, '[skip]')}}
+  docker:
+    if: ${{ !contains(github.event.head_commit.message, '[skip]') }}
+    name: Build and push multi-arch image
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
     steps:
-      - name: Clone
+      - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Login Docker
+      - name: Log in to Docker Hub
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Login GitHub
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+      - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:
+          password: ${{ secrets.GITHUB_TOKEN }}
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Delete Package
+      - name: Delete untagged image versions
         uses: Chizkiyahu/delete-untagged-ghcr-action@v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          owner_type: user
           package_name: vpmr
+          token: ${{ secrets.GITHUB_TOKEN }}
           untagged_only: true
-          owner_type: "user"
-      - name: QEMU
+      - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
-      - name: Buildx
+      - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
-      - name: Build
+      - name: Build and push image
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -42,3 +41,13 @@ jobs:
           tags: |
             tlcfem/vpmr:latest
             ghcr.io/tlcfem/vpmr:latest
+    timeout-minutes: 60
+name: Docker
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write

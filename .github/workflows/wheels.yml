@@ -1,46 +1,90 @@
+concurrency:
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
 jobs:
-  build_sdist:
-    name: Build
+  install-sdist:
+    name: Install source distribution
+    needs:
+      - sdist
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout
+      - name: Download source distribution
+        uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: dist
+          pattern: pyvpmr-sdist
+      - name: Install source distribution
+        run: |
+          sudo apt-get install -y g++ libtbb-dev libmpfr-dev libgmp-dev
+          pip install dist/*.tar.gz
+    timeout-minutes: 10
+  publish:
+    if: contains(github.event.head_commit.message, '[publish]')
+    name: Publish to PyPI
+    needs:
+      - wheels
+      - install-sdist
+    permissions:
+      id-token: write
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Download built distributions
+        uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: dist
+          pattern: pyvpmr*
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+    timeout-minutes: 10
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: true
-      - name: Setup
+      - name: Build source distribution
         run: |
           sed -i -E 's/^version = "[0-9]{6}"$/version = "'"$(date +%y%m%d)"'"/' pyproject.toml
           cd eigen && git apply ../parallelize.patch && cd ..
           pipx run build --sdist
           pipx run twine check dist/*
-      - name: Upload
+      - name: Upload source distribution
         uses: actions/upload-artifact@v7
         with:
           name: pyvpmr-sdist
           path: dist/*.tar.gz
-  build_wheels:
-    name: Wheels
+    timeout-minutes: 10
+  wheels:
+    name: Wheels (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: true
-      - name: Setup
+      - name: Prepare build environment
         run: |
           perl -i -pe 's/^version = "[0-9]{6}"$/version = "'$(date +%y%m%d)'"/' pyproject.toml
           cd eigen && git apply ../parallelize.patch && cd ..
       - env:
-          MACOSX_DEPLOYMENT_TARGET: '15'
+          MACOSX_DEPLOYMENT_TARGET: "15"
         if: contains(matrix.os, 'macos-15')
-        name: CI Build Wheel macOS 15
+        name: Build wheels (macOS)
         uses: pypa/cibuildwheel@v4.3
       - if: contains(matrix.os, 'ubuntu')
-        name: CI Build Wheel Linux
+        name: Build wheels (Linux)
         uses: pypa/cibuildwheel@v4.3
-      - name: Upload
+      - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
           name: pyvpmr-${{ matrix.os }}
@@ -52,49 +96,15 @@ jobs:
           - ubuntu-22.04-arm
           - macos-15-large
           - macos-15-xlarge
-  install_sdist:
-    name: Install
-    needs:
-      - build_sdist
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Download
-        uses: actions/download-artifact@v8
-        with:
-          merge-multiple: true
-          path: dist
-          pattern: pyvpmr-sdist
-      - name: Install
-        run: |
-          sudo apt-get install -y g++ libtbb-dev libmpfr-dev libgmp-dev
-          pip install dist/*.tar.gz
-  upload_all:
-    if: contains(github.event.head_commit.message, '[publish]')
-    name: Upload
-    needs:
-      - build_wheels
-      - install_sdist
-    permissions:
-      id-token: write
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Prepare
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-      - name: Download
-        uses: actions/download-artifact@v8
-        with:
-          merge-multiple: true
-          path: dist
-          pattern: pyvpmr*
-      - name: Publish
-        uses: pypa/gh-action-pypi-publish@release/v1
-name: Wheels
-'on':
+    timeout-minutes: 60
+name: Python Package
+on:
   pull_request:
     branches:
       - master
   push:
     branches:
       - master
+  workflow_dispatch:
+permissions:
+  contents: read
