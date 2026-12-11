@@ -13,3 +13,8 @@ cmake-build-*/
 venv
 wheelhouse
 opencode.json
+AppDir/
+vpmr-*.AppImage
+vpmr-*.AppImage.zsync
+linuxdeploy-*.AppImage
+appimage-builder-*

@@ -1,0 +1,59 @@
+# AppImage recipe for vpmr.
+#
+# The AppDir is prepared by linuxdeploy (binary, desktop entry, icon and
+# shared libraries); appimage-builder then bundles it into the final
+# AppImage and its update metadata.
+#
+# Required environment variable:
+#   VPMR_VERSION  version string, e.g. 261211 (yy mm dd)
+#
+# Expected output:
+#   vpmr-${VPMR_VERSION}-x86_64.AppImage
+#   vpmr-${VPMR_VERSION}-x86_64.AppImage.zsync
+
+version: 1
+
+AppDir:
+  path: ./build/AppDir
+
+  app_info:
+    id: io.github.tlcfem.vpmr
+    name: vpmr
+    version: '{{VPMR_VERSION}}'
+    icon: vpmr
+    exec: usr/bin/vpmr
+    exec_args: $@
+
+  # linuxdeploy pre-creates AppRun (a link to the application binary) and the
+  # root icon link. appimage-builder regenerates both during setup; if they are
+  # left in place it overwrites the binary through the AppRun link and fails
+  # when bundling the icon. Remove them first.
+  after_bundle: |
+    rm -f "$TARGET_APPDIR/AppRun" "$TARGET_APPDIR/vpmr.svg"
+
+  files:
+    exclude:
+      - usr/share/man
+      - usr/share/doc/*/README.*
+      - usr/share/doc/*/changelog.*
+      - usr/share/doc/*/NEWS.*
+      - usr/share/doc/*/TODO.*
+      - usr/include
+      - usr/share/aclocal
+      - usr/share/pkgconfig
+
+  test:
+    debian-bookworm:
+      image: debian:bookworm
+      command: ./AppRun -h
+    ubuntu-24.04:
+      image: ubuntu:24.04
+      command: ./AppRun -h
+    fedora-latest:
+      image: fedora:latest
+      command: ./AppRun -h
+
+AppImage:
+  arch: x86_64
+  update-information: 'gh-releases-zsync|TLCFEM|vpmr|latest|vpmr-*-x86_64.AppImage.zsync'
+  file_name: vpmr-{{VPMR_VERSION}}-x86_64.AppImage

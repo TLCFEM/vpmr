@@ -27,47 +27,6 @@ jobs:
           cd eigen && git apply ../parallelize.patch && cd ..
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build
-      - name: AppImage
-        run: |
-          echo "version: 1" >> AppImageBuilder.yml
-          echo "AppDir:" >> AppImageBuilder.yml
-          echo "  path: build/AppDir" >> AppImageBuilder.yml
-          echo "  app_info:" >> AppImageBuilder.yml
-          echo "    id: io.github.tlcfem.vpmr" >> AppImageBuilder.yml
-          echo "    name: vpmr" >> AppImageBuilder.yml
-          echo "    version: '${{ env.VPMR_VERSION }}'" >> AppImageBuilder.yml
-          echo "    icon: vpmr" >> AppImageBuilder.yml
-          echo "    exec: usr/bin/vpmr" >> AppImageBuilder.yml
-          echo "    exec_args: \$@" >> AppImageBuilder.yml
-          echo "  files:" >> AppImageBuilder.yml
-          echo "    include:" >> AppImageBuilder.yml
-          echo "    - lib64/ld-linux-x86-64.so.2" >> AppImageBuilder.yml
-          echo "    exclude:" >> AppImageBuilder.yml
-          echo "    - usr/share/man" >> AppImageBuilder.yml
-          echo "    - usr/share/doc/*/README.*" >> AppImageBuilder.yml
-          echo "    - usr/share/doc/*/changelog.*" >> AppImageBuilder.yml
-          echo "    - usr/share/doc/*/NEWS.*" >> AppImageBuilder.yml
-          echo "    - usr/share/doc/*/TODO.*" >> AppImageBuilder.yml
-          echo "  test:" >> AppImageBuilder.yml
-          echo "    fedora-30:" >> AppImageBuilder.yml
-          echo "      image: appimagecrafters/tests-env:fedora-30" >> AppImageBuilder.yml
-          echo "      command: ./AppRun -h" >> AppImageBuilder.yml
-          echo "    debian-stable:" >> AppImageBuilder.yml
-          echo "      image: appimagecrafters/tests-env:debian-stable" >> AppImageBuilder.yml
-          echo "      command: ./AppRun -h" >> AppImageBuilder.yml
-          echo "    archlinux-latest:" >> AppImageBuilder.yml
-          echo "      image: appimagecrafters/tests-env:archlinux-latest" >> AppImageBuilder.yml
-          echo "      command: ./AppRun -h" >> AppImageBuilder.yml
-          echo "    centos-7:" >> AppImageBuilder.yml
-          echo "      image: appimagecrafters/tests-env:centos-7" >> AppImageBuilder.yml
-          echo "      command: ./AppRun -h" >> AppImageBuilder.yml
-          echo "    ubuntu-xenial:" >> AppImageBuilder.yml
-          echo "      image: appimagecrafters/tests-env:ubuntu-xenial" >> AppImageBuilder.yml
-          echo "      command: ./AppRun -h" >> AppImageBuilder.yml
-          echo "AppImage:" >> AppImageBuilder.yml
-          echo "  arch: x86_64" >> AppImageBuilder.yml
-          echo "  update-information: guess" >> AppImageBuilder.yml
-          cat AppImageBuilder.yml
       - name: Package
         run: |
           wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20250213-2/linuxdeploy-x86_64.AppImage
@@ -75,7 +34,12 @@ jobs:
           wget -q https://github.com/TLCFEM/prebuilds/releases/download/latest/appimage-builder-ubuntu-22.04
           chmod +x appimage-builder-ubuntu-22.04
 
-          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run --appdir AppDir --executable build/vpmr -i resource/vpmr.svg
+          ./linuxdeploy-x86_64.AppImage --appimage-extract-and-run \
+            --appdir build/AppDir \
+            --executable build/vpmr \
+            --desktop-file resource/io.github.tlcfem.vpmr.desktop \
+            --icon-file resource/vpmr.svg
+
           ./appimage-builder-ubuntu-22.04 --recipe AppImageBuilder.yml --skip-tests
 
           chmod +x vpmr-${{ env.VPMR_VERSION }}-x86_64.AppImage
@@ -91,6 +55,16 @@ jobs:
           tag: v${{ env.VPMR_VERSION }}
           prerelease: false
           overwrite: true
+      - name: Release zsync
+        if: steps.release.outcome == 'success'
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          file: vpmr-${{ env.VPMR_VERSION }}-x86_64.AppImage.zsync
+          asset_name: vpmr-${{ env.VPMR_VERSION }}-x86_64.AppImage.zsync
+          tag: v${{ env.VPMR_VERSION }}
+          prerelease: false
+          overwrite: true
       - name: VirusTotal
         if: steps.release.outputs.release_id
         uses: cssnr/virustotal-action@v2
@@ -101,5 +75,7 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v7
         with:
-          name: vpmr-${{ env.VPMR_VERSION }}-x86_64.AppImage
-          path: vpmr-${{ env.VPMR_VERSION }}-x86_64.AppImage
+          name: vpmr-${{ env.VPMR_VERSION }}-x86_64
+          path: |
+            vpmr-${{ env.VPMR_VERSION }}-x86_64.AppImage
+            vpmr-${{ env.VPMR_VERSION }}-x86_64.AppImage.zsync

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=VPMR
+GenericName=Kernel Approximation Tool
+Comment=Approximate any smooth kernel as a sum of exponentials
+Exec=vpmr
+Icon=vpmr
+Terminal=true
+Categories=Science;Math;
+Keywords=vpmr;kernel;convolution;exponential;approximation;
