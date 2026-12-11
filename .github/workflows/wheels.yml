@@ -95,7 +95,7 @@ jobs:
           - ubuntu-22.04
           - ubuntu-22.04-arm
           - macos-15-xlarge
-    timeout-minutes: 60
+    timeout-minutes: 120
 name: Python Package
 on:
   pull_request:
