@@ -6,7 +6,7 @@
 
 **Approximate any smooth kernel as a sum of exponentials.**
 
-*Parallel · arbitrary precision · C++17 core · Python bindings · CLI · Docker*
+*Parallel · arbitrary precision · C++17 core · Python bindings · CLI · Docker · AppImage*
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.7770193.svg)](https://doi.org/10.5281/zenodo.7770193)
 [![codecov](https://codecov.io/gh/TLCFEM/vpmr/branch/master/graph/badge.svg?token=9QE6SQC3ZG)](https://codecov.io/gh/TLCFEM/vpmr)
@@ -23,7 +23,8 @@
 
 ## Overview
 
-VPMR finds a compact exponential sum that reproduces an arbitrary smooth kernel to a prescribed tolerance. In other words, it looks for a set of $m_j$ and $s_j$ such that
+VPMR finds a compact exponential sum that reproduces an arbitrary smooth kernel to a prescribed tolerance.
+In other words, it looks for a set of $m_j$ and $s_j$ such that
 
 $$
 \max_{t\in{}I}\left\|g(t)-\sum_jm_j\exp(-s_jt)\right\|<\epsilon,
@@ -37,22 +38,30 @@ The result is a small, closed-form approximation — ideal for convolution, damp
 > - 📄 Reference paper: [10.1007/s10915-022-01999-1](https://doi.org/10.1007/s10915-022-01999-1)
 > - 🧪 Original MATLAB implementation: [ZXGao97/VPMR](https://github.com/ZXGao97/VPMR)
 
+## Status
+
+VPMR is actively maintained and publishes date-based releases to GitHub and PyPI, plus continuous Docker images to Docker Hub and GHCR.
+The native core uses TBB parallelism and switches to a randomized SVD for large Hankel matrices.
+CI builds Linux and macOS wheels, Windows binaries, an AppImage, a multi-arch Docker image, and coverage reports.
+The Python package requires CPython 3.11 or newer.
+
 ## Highlights
 
 | | Feature | What it gives you |
 |---|---|---|
-| ⚡ | **Parallel by design** | TBB-backed computation with parallel SVD, so larger `n` stays practical. |
-| 🎯 | **Arbitrary precision** | GMP/MPFR arithmetic, with precision derived automatically from `n`. |
+| ⚡ | **Parallel by design** | TBB-backed quadrature and matrix kernels, with a randomized SVD path for large problems. |
+| 🎯 | **Arbitrary precision** | GMP/MPFR arithmetic, with automatic precision derived from `n` and the multiplier. |
+| 🔁 | **Deterministic** | Fixed-seed randomization and ordered reductions keep repeated parallel runs identical. |
 | 🧮 | **Kernel as an expression** | Write `exp(-t*t/10)` in a text file — no recompilation needed. |
 | 🐍 | **Pythonic API** | `vpmr`, `evaluate`, `plot`, `split`, and suanPan damping helpers. |
-| 📦 | **Zero-config distribution** | Prebuilt wheels, a standalone binary, and a Docker image. |
-| 🖥️ | **Portable** | Linux, macOS, Windows via MSYS2/WSL. |
+| 📦 | **Ready-to-run artifacts** | Wheels, AppImage, Windows archive, standalone binary, and a multi-arch Docker image. |
+| 🖥️ | **Portable** | Builds on Linux, macOS, and Windows via MSYS2/WSL. |
 
 ## Installation
 
 ### Dependencies
 
-The following libraries are required at build and run time:
+The following system libraries are required to build the native core from source:
 
 | Library | Purpose |
 |---|---|
@@ -60,7 +69,7 @@ The following libraries are required at build and run time:
 | [mpfr](https://www.mpfr.org/) | Multiple-precision floating-point computations |
 | [tbb](https://github.com/oneapi-src/oneTBB) | Parallel computing |
 
-The following libraries are bundled:
+The following libraries are bundled as submodules:
 
 | Library | Purpose |
 |---|---|
@@ -68,6 +77,7 @@ The following libraries are bundled:
 | [Eigen](https://eigen.tuxfamily.org/) | Matrix decomposition |
 | [exprtk](https://github.com/ArashPartow/exprtk.git) | Expression parsing |
 | [exprtk-custom-types](https://github.com/ArashPartow/exprtk-custom-types.git) | `mpreal` support for exprtk |
+| [pybind11](https://github.com/pybind/pybind11) | Python bindings (build only) |
 
 Install the toolchain and system libraries:
 
@@ -82,10 +92,27 @@ sudo apt install -y g++ libtbb-dev libmpfr-dev libgmp-dev
 brew install gcc tbb mpfr gmp
 ```
 
-If you only run a prebuilt binary or wheel, you just need the runtimes. Look up the exact package names for `tbb`, `gmp`, and `mpfr` on [pkgs.org](https://pkgs.org/).
+Release artifacts bundle `gmp`, `mpfr`, and `tbb`, so only source builds need these packages installed system-wide.
 
 > [!WARNING]
-> Windows users need a working [MSYS2](https://www.msys2.org/) environment — see [Building from source](#building-from-source). On other platforms, install `gmp` and `mpfr` using your own package manager.
+> Windows source builds need a working [MSYS2](https://www.msys2.org/) environment — see [Building from source](#building-from-source).
+> The Windows release archive does not require MSYS2.
+
+### 📦 Prebuilt binaries
+
+GitHub [releases](https://github.com/TLCFEM/vpmr/releases/latest) provide a Linux x86_64 AppImage and a Windows x86_64 archive.
+
+Download `vpmr-<version>-x86_64.AppImage` for Linux, then run:
+
+```bash
+chmod +x vpmr-<version>-x86_64.AppImage
+./vpmr-<version>-x86_64.AppImage -n 30
+```
+
+The AppImage ships with zsync update metadata and runs on most glibc-based distributions.
+
+Download `vpmr-<version>-win.7z` for Windows, extract it, and run `vpmr.exe`.
+The archive includes the required runtime DLLs.
 
 ### 🐳 Docker
 
@@ -96,8 +123,10 @@ docker pull tlcfem/vpmr
 # or from GitHub Container Registry
 docker pull ghcr.io/tlcfem/vpmr
 
-docker run tlcfem/vpmr -n 30
+docker run --rm tlcfem/vpmr -n 30
 ```
+
+Images are published for `linux/amd64` and `linux/arm64`.
 
 Build it locally with the provided `Dockerfile`:
 
@@ -108,16 +137,16 @@ docker build -t vpmr -f Dockerfile .
 
 ### 🐍 Python package
 
-Wheels are available for Linux and macOS:
+Wheels are available for CPython 3.11+ on Linux (x86_64 and aarch64, glibc and musl) and macOS (Apple silicon):
 
 ```bash
 pip install pyvpmr
 ```
 
-If no wheel matches your platform, the package is compiled from source, which takes a few minutes. Running the algorithm always requires `gmp`, `mpfr`, and `tbb`.
+Wheels bundle `gmp`, `mpfr`, and `tbb`, so they need no extra system packages at run time.
+`pyvpmr` depends on NumPy and Matplotlib, which `pip` installs automatically.
 
-> [!WARNING]
-> The Python module is a binding around the native core: the external libraries above must be installed even when a wheel is used.
+If no wheel matches your platform, `pip` builds the package from source, which takes a few minutes and requires the system libraries above.
 
 ## Quick start
 
@@ -166,7 +195,9 @@ result = vpmr(
 )
 ```
 
-The return value is a `VPMRResult`, a named tuple of two complex NumPy arrays. Unpacking works as before:
+All arguments are keyword-only.
+The return value is a `VPMRResult`, a named tuple of two complex NumPy arrays.
+Unpacking works as before:
 
 ```python
 m, s = vpmr(n=50)
@@ -178,7 +209,9 @@ $$
 g(t)\approx\sum_j m_j\exp(-s_jt).
 $$
 
-Arguments are validated: invalid input raises `TypeError` or `ValueError`, and an invalid kernel expression raises `RuntimeError`. Progress output is off by default; pass `verbose=True` to see the effective parameters and each step.
+Arguments are validated: invalid input raises `TypeError` or `ValueError`, and an invalid kernel expression raises `RuntimeError`.
+Progress output is off by default; pass `verbose=True` to see the effective parameters and each step.
+Each call resets the internal configuration, so successive calls with different kernels are independent.
 
 ### `evaluate`
 
@@ -213,7 +246,8 @@ fig, ax, error_ax = plot(
 )
 ```
 
-`plot` lazily imports Matplotlib and returns the figure and both axes, so the result can be customized further. Matplotlib is a regular dependency — no extra installation step.
+`plot` lazily imports Matplotlib and returns the figure and both axes, so the result can be customized further.
+Matplotlib is a regular dependency — no extra installation step.
 
 ### `split`
 
@@ -222,12 +256,14 @@ Convert the textual `M` and `S` blocks printed by the standalone binary into arr
 ```python
 from pyvpmr import split
 
-result = split(open("vpmr-output.txt").read())
+with open("vpmr-output.txt") as output:
+    result = split(output.read())
 ```
 
 ### suanPan damping commands
 
-`to_global_damping` and `to_elemental_damping` generate suanPan commands from the approximation. They accept `(m, s)`, `((m, s),)`, or a single `VPMRResult`:
+`to_global_damping` and `to_elemental_damping` generate suanPan commands from the approximation.
+They accept `(m, s)`, `((m, s),)`, or a single `VPMRResult`:
 
 ```python
 from pyvpmr import to_elemental_damping, to_global_damping, vpmr
@@ -244,7 +280,8 @@ pip install pytest
 python -m pytest
 ```
 
-The API-level tests run without the compiled extension; tests that exercise the numerical core are skipped automatically when `_pyvpmr` is unavailable.
+The test suite stubs `_pyvpmr` when the compiled extension is unavailable, so the API-level tests still run.
+Numerical tests are skipped automatically in that case.
 
 ## Command-line interface
 
@@ -266,15 +303,18 @@ Options:
     -h, --help                            print this help message
 ```
 
+The standalone binary reads kernel expressions from a file with `-k`, while the Python API accepts the expression string directly.
+
 ### Choosing the precision
 
-The minimum required precision is estimated from $n$: the algorithm computes $C(4n,k)$ and $2^{4n}$, so the number of precision bits should be at least
+The automatic estimate starts from $n$ and reserves enough bits for the largest combinatorial coefficient:
 
 $$
 4n+\log_2 C(4n,2n).
 $$
 
-In the implementation, this number is further multiplied by the precision multiplier `m`.
+The implementation applies an effective multiplier of $\max(1.5,m)$ and enforces a 64-bit minimum.
+Passing `d=0` selects the automatic value; explicit values below the estimate are raised to it, and values at or below the estimate trigger a warning.
 
 ## Examples
 
@@ -340,7 +380,8 @@ Running time: 1987 ms.
 
 ### Arbitrary kernel
 
-Provide the kernel in a text file as a function of `t`. Expressions are parsed with [exprtk](https://www.partow.net/programming/exprtk/) — see its documentation for the supported syntax.
+Provide the kernel in a text file as a function of `t`.
+Expressions are parsed with [exprtk](https://www.partow.net/programming/exprtk/) — see its documentation for the supported syntax.
 
 For example, to approximate `exp(-t^2/10)`, create `kernel.txt`:
 
@@ -350,21 +391,25 @@ exp(-t*t/10)
 
 ```bash
 echo "exp(-t*t/10)" > kernel.txt
- ./vpmr -n 60 -k kernel.txt -e 1e-12
+./vpmr -n 60 -k kernel.txt -e 1e-12
 ```
 
 ![exp(-t^2/10)](resource/arbitrary.png)
 
 ## Performance
 
-Most of the algorithm is parallelized to extract maximum performance. Below is a typical profile on an i7-10750H with `./vpmr -n 80`:
+Most of the algorithm is parallelized with TBB, including quadrature, moment generation, and Lyapunov assembly.
+Large problems switch to a randomized SVD and fall back to the dense solver when randomization would not pay off.
+Below is a typical profile on an i7-10750H with `./vpmr -n 80`:
 
 ![profiling](resource/profile.png)
 
 ## Building from source
 
 > [!WARNING]
-> The application relies on Eigen and exprtk, which use templates heavily. Compilation takes minutes and around 2 GB of memory. Install `gmp`, `mpfr`, and `tbb` first.
+> The application relies on Eigen and exprtk, which use templates heavily.
+> Compilation takes minutes and around 2 GB of memory.
+> Install `gmp`, `mpfr`, and `tbb` first.
 
 ### Windows
 
@@ -379,9 +424,11 @@ cd vpmr
 # apply patch to enable parallel evaluation of some loops in SVD
 cd eigen && git apply --ignore-space-change --ignore-whitespace ../parallelize.patch && cd ..
 # configure and compile
-cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .
-ninja
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
 ```
+
+Pass `-DUSE_PYTHON3=OFF` to build only the CLI.
 
 ### Linux
 
@@ -392,15 +439,31 @@ sudo dnf install gcc g++ cmake git tbb-devel mpfr-devel gmp-devel -y
 git clone --recurse-submodules --depth 1 https://github.com/TLCFEM/vpmr.git
 cd vpmr
 cd eigen && git apply --ignore-space-change --ignore-whitespace ../parallelize.patch && cd ..
-cmake -DCMAKE_BUILD_TYPE=Release .
-make
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j "$(nproc)"
 ```
+
+Pass `-DUSE_PYTHON3=OFF` to build only the CLI.
+
+### Python package from source
+
+Install Python 3.11+ with development headers and the system libraries above, then build the binding with `pip`:
+
+```bash
+git clone --recurse-submodules --depth 1 https://github.com/TLCFEM/vpmr.git
+cd vpmr
+cd eigen && git apply --ignore-space-change --ignore-whitespace ../parallelize.patch && cd ..
+pip install .
+```
+
+The build uses `pybind11` from the Python build environment and produces the `_pyvpmr` extension.
 
 ## Contributing
 
-Contributions are welcome! Help is especially wanted with:
+Contributions are welcome!
+Help is especially wanted with:
 
-- [ ] **More performant parallel SVD** — `eigen` only provides sequential SVD
+- [ ] **Faster SVD fallback** — randomized SVD now covers large Hankel matrices, but the dense fallback and range search still dominate the largest cases
 - [ ] **Alternative integration** — currently only Gauss-Legendre quadrature is available
 
 Open an [issue](https://github.com/TLCFEM/vpmr/issues) to discuss ideas, or submit a pull request.
