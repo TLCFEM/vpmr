@@ -1,8 +1,8 @@
 diff --git a/Eigen/src/Core/products/GeneralBlockPanelKernel.h b/Eigen/src/Core/products/GeneralBlockPanelKernel.h
-index be335d2f3..7fee77095 100644
+index 7b678a438..221f4a183 100644
 --- a/Eigen/src/Core/products/GeneralBlockPanelKernel.h
 +++ b/Eigen/src/Core/products/GeneralBlockPanelKernel.h
-@@ -1818,22 +1818,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
+@@ -2057,22 +2057,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
      for (Index i1 = 0; i1 < peeled_mc3; i1 += actual_panel_rows) {
        const Index actual_panel_end = (std::min)(i1 + actual_panel_rows, peeled_mc3);
        EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -33,7 +33,7 @@ index be335d2f3..7fee77095 100644
      }
    }
  
-@@ -1849,22 +1851,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
+@@ -2082,22 +2084,24 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
      for (Index i1 = peeled_mc3; i1 < peeled_mc2; i1 += actual_panel_rows) {
        Index actual_panel_end = (std::min)(i1 + actual_panel_rows, peeled_mc2);
        EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -64,7 +64,7 @@ index be335d2f3..7fee77095 100644
      }
    }
  
-@@ -1873,16 +1877,16 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
+@@ -2106,16 +2110,16 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
    EIGEN_IF_CONSTEXPR (mr > 1 * Traits::LhsProgress) {
      for (Index i = peeled_mc2; i < peeled_mc1; i += LhsProgress) {
        EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -89,15 +89,18 @@ index be335d2f3..7fee77095 100644
    } else EIGEN_IF_CONSTEXPR (mr == 1 * Traits::LhsProgress) {
      // Every row comes here, blocked like the wider panels above: rows inside columns keep the rhs panel in cache
 diff --git a/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h b/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
-index 3ab07161f..1adc26e53 100644
+index 71a0019cb..7b1199edd 100644
 --- a/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
 +++ b/Eigen/src/Core/products/GeneralMatrixMatrixTriangular.h
-@@ -170,11 +170,13 @@ struct tribb_kernel {
+@@ -172,14 +172,15 @@ struct tribb_kernel {
          (EIGEN_STACK_ALLOCATION_LIMIT == 0 || BlockSize * BlockSize * sizeof(ResScalar) <= EIGEN_STACK_ALLOCATION_LIMIT)
              ? int(BlockSize)
              : Dynamic;
--    Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer(BlockSize, BlockSize);
- 
+-    // Not buffer(BlockSize, BlockSize): GCC 13 compiles that constructor into a fill of the whole fixed-size buffer,
+-    // which it cannot remove as dead next to the EIGEN_GEMM_NO_CLONE gebp_kernel calls below.
+-    Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer;
+-    buffer.resize(BlockSize, BlockSize);
+-
 -    // let's process the block per panel of actual_mc x BlockSize,
 -    // again, each is split into three parts, etc.
 -    for (Index j = 0; j < size; j += BlockSize) {
@@ -106,11 +109,14 @@ index 3ab07161f..1adc26e53 100644
 +    // The temporary buffer is per task to avoid sharing it between workers.
 +    tbb::parallel_for(Index(0), (size + BlockSize - 1) / BlockSize, [&](Index blockIndex) {
 +      const Index j = blockIndex * BlockSize;
-+      Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer(BlockSize, BlockSize);
++      // Not buffer(BlockSize, BlockSize): GCC 13 compiles that constructor into a fill of the whole fixed-size buffer,
++      // which it cannot remove as dead next to the EIGEN_GEMM_NO_CLONE gebp_kernel calls below.
++      Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer;
++      buffer.resize(BlockSize, BlockSize);
        Index actualBlockSize = std::min<Index>(BlockSize, size - j);
        const RhsScalar* actual_b = blockB + j * depth;
  
-@@ -203,7 +205,7 @@ struct tribb_kernel {
+@@ -212,7 +213,7 @@ struct tribb_kernel {
          gebp_kernel1(res.getSubMapper(i, j), blockA + depth * i, actual_b, size - i, depth, actualBlockSize, alpha, -1,
                       -1, 0, 0);
        }
@@ -120,10 +126,10 @@ index 3ab07161f..1adc26e53 100644
  };
  
 diff --git a/Eigen/src/SVD/BDCSVDImpl.h b/Eigen/src/SVD/BDCSVDImpl.h
-index 49608a937..720f58a5d 100644
+index aa03fb6b6..21b87b2b3 100644
 --- a/Eigen/src/SVD/BDCSVDImpl.h
 +++ b/Eigen/src/SVD/BDCSVDImpl.h
-@@ -443,10 +443,21 @@ typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::secularE
+@@ -446,10 +446,21 @@ typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::secularE
                                                                                    const ConstArrayRef& diag,
                                                                                    const ConstArrayRef& diagShifted,
                                                                                    RealScalar shift) {
